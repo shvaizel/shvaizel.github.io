@@ -25,6 +25,11 @@
   }
   .card { background: var(--card); border-radius: 14px; padding: 16px; color: var(--muted); font-size: 15px; line-height: 1.5; }
   .error { color: #ff9f43; }
+  .guest { background: var(--card); border-radius: 14px; padding: 16px; margin-bottom: 14px; text-align: right; }
+  .guest h2 { font-size: 18px; margin: 0 0 6px; }
+  .guest p { font-size: 15px; margin: 0 0 12px; }
+  input { width: 100%; padding: 14px; border-radius: 12px; border: 1px solid #3a3a48; background: var(--bg); color: var(--text); font-size: 17px; margin-bottom: 10px; }
+  #status { font-size: 17px; line-height: 1.5; margin: 0 0 14px; }
 </style>
 </head>
 <body>
@@ -32,9 +37,16 @@
   <div class="cards">♠️♥️</div>
   <h1>הוזמנת לערב פוקר!</h1>
   <p id="lead">פותחים באפליקציה ומבקשים להצטרף. המארח מאשר, והתוצאה שלך מהערב נשמרת בהיסטוריה שלך.</p>
+  <p id="status" style="display:none"></p>
   <a id="open" class="button" href="#">פתח באפליקציה</a>
+  <form id="guest" class="guest" style="display:none">
+    <h2>אין לך את האפליקציה?</h2>
+    <p>רושמים שם ונכנסים כשחקן חד-פעמי לערב הזה. המארח מאשר.</p>
+    <input id="name" maxlength="30" autocomplete="nickname" placeholder="השם שלך" required>
+    <button id="send" class="button" type="submit" style="margin:0">הצטרף כאורח</button>
+  </form>
   <a id="store" class="button" href="#" style="display:none; background:#3a3a48">להורדת האפליקציה</a>
-  <div class="card">
+  <div id="note" class="card">
     מעבירים אותך להורדת האפליקציה. אחרי ההתקנה מתחברים עם Apple
     וחוזרים ללחוץ על הקישור בקבוצה.
   </div>
@@ -42,29 +54,126 @@
 <script>
   // קישור ההורדה: TestFlight ציבורי עכשיו, App Store אחרי השחרור.
   var STORE_URL = "https://testflight.apple.com/join/wJAZwwDv";
+  // מפתח ציבורי (publishable) — אותו אחד שבאפליקציה. האבטחה בשרת (RLS + פונקציות guest_*).
+  var SB_URL = "https://wvtqgupstiyoxztxeipt.supabase.co";
+  var SB_KEY = "sb_publishable_nP6xou-V2HIAUqjrXK5N7Q_OIN_uU9f";
+
+  function $(id) { return document.getElementById(id); }
+  function rpc(name, body) {
+    return fetch(SB_URL + "/rest/v1/rpc/" + name, {
+      method: "POST",
+      headers: { apikey: SB_KEY, "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    }).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); });
+  }
+  function store(key, value) { try { value ? localStorage.setItem(key, JSON.stringify(value)) : localStorage.removeItem(key); } catch (e) {} }
+  function load(key) { try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; } }
 
   (function () {
-    var code = new URLSearchParams(location.search).get("c") || "";
-    var open = document.getElementById("open");
-    // רק קוד הקסדצימלי — שום דבר אחר לא נכנס לקישור.
-    if (!/^[0-9a-fA-F]{6,32}$/.test(code)) {
+    var q = new URLSearchParams(location.search);
+    // סוגי קישורים: ערב (c), לייב לצפייה (live), חבורה (g), שחקן (p). רק קודים תקינים נכנסים לקישור.
+    var appURL = null, live = false;
+    var c = q.get("c") || "", l = (q.get("live") || "").toUpperCase(), g = q.get("g") || "", p = q.get("p") || "";
+    var isGame = /^[0-9a-fA-F]{6,32}$/.test(c);
+    if (isGame) appURL = "pokerapp://join/" + c.toLowerCase();
+    else if (/^[A-HJKMNP-Z2-9]{6}$/.test(l)) { appURL = "pokerapp://live/" + l; live = true; }
+    else if (/^[0-9a-fA-F]{6,32}$/.test(g) || /^[0-9a-fA-F]{6,32}$/.test(p)) appURL = location.href;
+
+    var open = $("open"), lead = $("lead");
+    if (!appURL) {
       open.style.display = "none";
-      var lead = document.getElementById("lead");
       lead.textContent = "הקישור לא תקין. בקש מהמארח לשלוח אותו שוב.";
       lead.className = "error";
       return;
     }
-    var appURL = "pokerapp://join/" + code.toLowerCase();
+    if (live) {
+      document.querySelector("h1").textContent = "צפייה בערב פוקר בלייב";
+      lead.textContent = "פותחים באפליקציה ורואים את הערב בזמן אמת — בלי אישור.";
+    }
     open.href = appURL;
     if (STORE_URL) {
-      var store = document.getElementById("store");
-      store.href = STORE_URL;
-      store.style.display = "block";
+      $("store").href = STORE_URL;
+      $("store").style.display = "block";
     }
     // אם האפליקציה מותקנת, הקישור (Universal Link) נפתח ישר בה והדף הזה
-    // לא נטען בכלל. הגענו לכאן = אין אפליקציה → ישר להורדה.
-    if (STORE_URL) location.replace(STORE_URL);
+    // לא נטען בכלל. הגענו לכאן = אין אפליקציה.
+    // קישור ערב: אפשר להיכנס כאורח בלי להוריד. שאר הקישורים — ישר להורדה.
+    if (!isGame) { if (STORE_URL) location.replace(STORE_URL); return; }
+    guestFlow(c.toLowerCase());
   })();
+
+  function guestFlow(code) {
+    var key = "guest:" + code;
+    var form = $("guest"), status = $("status"), lead = $("lead");
+    $("note").style.display = "none";
+    lead.textContent = "פותחים באפליקציה ומבקשים להצטרף — או נכנסים כאורח בלי להוריד כלום.";
+    var timer = null;
+
+    var messages = {
+      pending: "הבקשה נשלחה ✅ מחכים שהמארח יאשר…",
+      approved: "אושרת! אתה בערב 🎉 המארח מנהל את הקניות שלך.",
+      rejected: "המארח לא אישר את הבקשה.",
+      closed: "המארח כבר לא מקבל בקשות לערב הזה.",
+      not_found: "הערב לא נמצא. אולי הקישור ישן?",
+      gone: "הערב נגמר. תודה ששיחקת! ♠️"
+    };
+
+    function show(state) {
+      status.textContent = messages[state] || "משהו השתבש. נסה שוב בעוד רגע.";
+      status.className = (state === "approved" || state === "pending") ? "" : "error";
+      status.style.display = "block";
+      form.style.display = "none";
+      $("open").style.display = "none";
+      if (state !== "pending") { clearInterval(timer); timer = null; }
+      if (state === "gone" || state === "rejected") store(key, null);
+    }
+
+    function poll(token) {
+      function tick() { rpc("guest_status", { token: token }).then(show).catch(function () {}); }
+      tick();
+      if (!timer) timer = setInterval(tick, 4000);
+    }
+
+    var saved = load(key);
+    if (saved && saved.token) { lead.textContent = "שלום " + saved.name + "!"; poll(saved.token); return; }
+
+    rpc("guest_game_by_code", { code: code }).then(function (rows) {
+      var game = rows && rows[0];
+      if (!game) return show("not_found");
+      document.querySelector("h1").textContent = "ערב פוקר אצל " + (game.host_name || "המארח");
+      if (game.title) lead.textContent = "📍 " + game.title + " — פותחים באפליקציה, או נכנסים כאורח בלי להוריד כלום.";
+      if (!game.is_open) return show("closed");
+      form.style.display = "block";
+    }).catch(function () { form.style.display = "block"; });
+
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var name = $("name").value.trim();
+      if (name.length < 2) { status.textContent = "שם של 2 תווים לפחות."; status.className = "error"; status.style.display = "block"; return; }
+      var token = (crypto.randomUUID && crypto.randomUUID()) ||
+        "10000000-1000-4000-8000-100000000000".replace(/[018]/g, function (ch) {
+          return (ch ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> ch / 4).toString(16);
+        });
+      $("send").disabled = true;
+      rpc("guest_request_join", { code: code, name: name, token: token }).then(function (result) {
+        $("send").disabled = false;
+        if (result === "name_taken") {
+          status.textContent = "השם \"" + name + "\" תפוס כרגע — נסה שם אחר (למשל עם האות הראשונה של שם המשפחה).";
+          status.className = "error"; status.style.display = "block";
+          return;
+        }
+        if (result === "pending" || result === "approved") {
+          store(key, { token: token, name: name });
+          lead.textContent = "שלום " + name + "!";
+          poll(token);
+        } else show(result);
+      }).catch(function () {
+        $("send").disabled = false;
+        status.textContent = "אין חיבור לשרת. נסה שוב בעוד רגע.";
+        status.className = "error"; status.style.display = "block";
+      });
+    });
+  }
 </script>
 </body>
 </html>
