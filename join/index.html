@@ -108,6 +108,9 @@
     $("note").style.display = "none";
     lead.textContent = "פותחים באפליקציה ומבקשים להצטרף — או נכנסים כאורח בלי להוריד כלום.";
     var timer = null;
+    var saved = load(key);
+    // ערב עתידי (נשלח מערב מתוזמן): נרשמים, והמארח מאשר בתחילת הערב את מי שהגיע.
+    var future = !!(saved && saved.future);
 
     var messages = {
       pending: "הבקשה נשלחה ✅ מחכים שהמארח יאשר…",
@@ -119,7 +122,9 @@
     };
 
     function show(state) {
-      status.textContent = messages[state] || "משהו השתבש. נסה שוב בעוד רגע.";
+      status.textContent = (state === "pending" && future)
+        ? "נרשמת לערב ✅ בתחילת הערב המארח יאשר את מי שהגיע. אפשר לסגור את הדף."
+        : messages[state] || "משהו השתבש. נסה שוב בעוד רגע.";
       status.className = (state === "approved" || state === "pending") ? "" : "error";
       status.style.display = "block";
       form.style.display = "none";
@@ -134,7 +139,6 @@
       if (!timer) timer = setInterval(tick, 4000);
     }
 
-    var saved = load(key);
     if (saved && saved.token) { lead.textContent = "שלום " + saved.name + "!"; poll(saved.token); return; }
 
     rpc("guest_game_by_code", { code: code }).then(function (rows) {
@@ -143,6 +147,16 @@
       document.querySelector("h1").textContent = "ערב פוקר אצל " + (game.host_name || "המארח");
       if (game.title) lead.textContent = "📍 " + game.title + " — פותחים באפליקציה, או נכנסים כאורח בלי להוריד כלום.";
       if (!game.is_open) return show("closed");
+      var starts = new Date(game.starts_at);
+      future = starts - Date.now() > 3600 * 1000;
+      if (future) {
+        var when = starts.toLocaleString("he-IL", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
+        lead.textContent = "📅 " + when + (game.title ? " · 📍 " + game.title : "") +
+          " — נרשמים מראש. בתחילת הערב המארח מאשר את מי שהגיע.";
+        form.querySelector("h2").textContent = "בלי האפליקציה? נרשמים כאן";
+        form.querySelector("p").textContent = "רושמים שם ונרשמים לערב כשחקן חד-פעמי.";
+        $("send").textContent = "הירשם לערב";
+      }
       form.style.display = "block";
     }).catch(function () { form.style.display = "block"; });
 
@@ -163,7 +177,7 @@
           return;
         }
         if (result === "pending" || result === "approved") {
-          store(key, { token: token, name: name });
+          store(key, { token: token, name: name, future: future });
           lead.textContent = "שלום " + name + "!";
           poll(token);
         } else show(result);
