@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.shay.pokerapp",
+      "sha256_cert_fingerprints": [
+        "04:1D:61:37:95:7A:08:AC:4D:3A:87:A7:66:3F:51:DE:04:CE:97:60:8F:19:35:5B:98:5B:63:4A:52:5E:BB:0C"
+      ]
+    }
+  }
+]
